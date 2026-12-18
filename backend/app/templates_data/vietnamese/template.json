@@ -1,0 +1,1 @@
+{"name": "Tiếng Việt (XeLaTeX)", "description": "Vietnamese document using XeLaTeX, fontspec and babel.", "compiler": "xelatex", "main": "main.tex", "order": 3}

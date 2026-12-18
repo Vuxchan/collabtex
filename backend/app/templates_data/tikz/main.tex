@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\begin{document}
+\section*{A TikZ diagram}
+\begin{tikzpicture}
+  \draw[thick,->] (0,0) -- (4,0) node[right] {$x$};
+  \draw[thick,->] (0,0) -- (0,3) node[above] {$y$};
+  \draw[blue, domain=0:3.5, smooth] plot (\x, {0.2*\x*\x});
+  \filldraw[red] (2,0.8) circle (2pt) node[above left] {$P$};
+\end{tikzpicture}
+
+\section*{A PGFPlots chart}
+\begin{tikzpicture}
+  \begin{axis}[xlabel={$x$}, ylabel={$f(x)$}, grid=major, width=10cm]
+    \addplot[domain=-3:3, samples=60, thick] {exp(-x^2)};
+    \addplot table {data.dat};
+  \end{axis}
+\end{tikzpicture}
+\end{document}

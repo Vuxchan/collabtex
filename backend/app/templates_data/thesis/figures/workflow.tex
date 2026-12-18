@@ -1,0 +1,12 @@
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[node distance=2.6cm, every node/.style={draw, rounded corners, minimum width=2cm}]
+    \node (edit) {Edit};
+    \node (compile) [right of=edit] {Compile};
+    \node (review) [right of=compile] {Review};
+    \draw[->] (edit) -- (compile);
+    \draw[->] (compile) -- (review);
+    \draw[->] (review) to[bend left=30] (edit);
+  \end{tikzpicture}
+  \caption{Writing workflow.}\label{fig:workflow}
+\end{figure}

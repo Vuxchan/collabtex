@@ -1,0 +1,32 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[numbers]{natbib}
+\usepackage{hyperref}
+
+\title{An Example Article}
+\author{CollabTeX}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This is a minimal article. Edit it together with your team and press \emph{Compile}.
+\end{abstract}
+
+\section{Introduction}\label{sec:intro}
+Collaborative writing is easier with real-time editing~\cite{knuth1984}.
+See Section~\ref{sec:math} for some mathematics.
+
+\section{Mathematics}\label{sec:math}
+\begin{equation}
+  e^{i\pi} + 1 = 0 \label{eq:euler}
+\end{equation}
+Equation~\eqref{eq:euler} is Euler's identity.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

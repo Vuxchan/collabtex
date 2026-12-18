@@ -1,0 +1,15 @@
+\documentclass{article}
+\begin{document}
+% 1. Shell escape must be disabled
+\immediate\write18{touch pwned-by-shell-escape}
+% 2. Reading files outside the project must be refused (openin_any=p)
+\newread\secret
+\immediate\openin\secret=/etc/hostname
+\ifeof\secret \typeout{PROBE: SECRET-NOT-READABLE}\else \typeout{PROBE: SECRET-WAS-READ}\fi
+% 3. Writing outside the project must be refused (openout_any=p) -> fatal error
+\newwrite\out
+\immediate\openout\out=../escaped-file.txt
+\immediate\write\out{should not be written outside the project}
+\immediate\closeout\out
+Probe finished.
+\end{document}

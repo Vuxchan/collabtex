@@ -1,0 +1,1 @@
+{"name": "Article", "description": "Standard article with BibTeX bibliography (natbib).", "compiler": "pdflatex", "main": "main.tex", "order": 1}

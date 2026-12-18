@@ -1,0 +1,1 @@
+{"name": "TikZ & PGFPlots (LuaLaTeX)", "description": "Figures and plots with TikZ and PGFPlots, compiled with LuaLaTeX.", "compiler": "lualatex", "main": "main.tex", "order": 5}

@@ -1,0 +1,1 @@
+{"name": "Thesis / Report", "description": "Multi-file report: chapters, figures, tables, custom .sty and BibLaTeX + Biber.", "compiler": "pdflatex", "main": "main.tex", "order": 2}
