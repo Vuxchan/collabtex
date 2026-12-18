@@ -16,6 +16,7 @@ from app.deps import (
     project_role,
     require_workspace_role,
 )
+from app.paths import content_disposition
 from app.models import ROLE_RANK, Project, ProjectMember, Role, User, WorkspaceMember
 from app.redis import publish_project_event
 from app.schemas import (
@@ -163,7 +164,7 @@ async def export_zip(access: ProjectViewer, db: DB):
     data = build_zip(entries)
     safe = "".join(c if c.isalnum() or c in "-_ " else "_" for c in access.project.name).strip() or "project"
     return Response(data, media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{safe}.zip"'})
+                    headers={"Content-Disposition": content_disposition("attachment", f"{safe}.zip")})
 
 
 # --- Project members (explicit grants) ------------------------------------------------

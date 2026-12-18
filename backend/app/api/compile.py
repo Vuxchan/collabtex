@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.deps import DB, ProjectEditor, ProjectViewer
 from app.models import CompilationArtifact, CompilationJob, JobStatus
 from app.schemas import CompileIn, JobOut, StatusOut, SyncTexForwardIn, SyncTexInverseIn
+from app.paths import content_disposition
 from app.services import compile as svc
 from app.services import synctex
 from app.storage import get_storage
@@ -74,7 +75,7 @@ async def artifact(job_id: uuid.UUID, kind: str, access: ProjectViewer, db: DB, 
         filename = f"{safe}.pdf"
     disp = "attachment" if download or kind not in ("pdf", "log", "output", "blg") else "inline"
     return Response(data, media_type=art.content_type, headers={
-        "Content-Disposition": f'{disp}; filename="{filename}"',
+        "Content-Disposition": content_disposition(disp, filename),
         "Cache-Control": "private, max-age=31536000, immutable",  # artifacts never change
         "X-Content-Type-Options": "nosniff",
     })

@@ -28,6 +28,12 @@ BACKEND = Path(__file__).resolve().parent.parent
 REPO = BACKEND.parent
 TEST_DB = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres@localhost:5432/collabtex_test")
 TEST_REDIS = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+TEST_SECRET = "test-secret-key-for-pytest-only-0123456789abcdef"
+
+# In-process imports of app modules (unit tests) need a valid configuration too.
+os.environ.setdefault("COLLABTEX_DATABASE_URL", TEST_DB)
+os.environ.setdefault("COLLABTEX_REDIS_URL", TEST_REDIS)
+os.environ.setdefault("COLLABTEX_SECRET_KEY", TEST_SECRET)
 
 
 def _free_port() -> int:

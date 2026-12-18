@@ -63,11 +63,15 @@ def test_thesis_biber_tikz_multifile(client):
 
 
 def test_xelatex_vietnamese(client):
-    p = client.create_project("vietnamese")
+    # Non-ASCII project name: exercises Content-Disposition encoding (RFC 5987).
+    p = client.create_project("vietnamese", name="Báo cáo tiếng Việt")
     assert p["compiler"] == "xelatex"
     job = client.compile_and_wait(p["id"])
     assert job["status"] == "success", job
     _pdf(client, p["id"], job)
+    r = client.get(f"/api/projects/{p['id']}/compiles/{job['id']}/artifacts/pdf?download=true")
+    assert "filename*=UTF-8''B%C3%A1o" in r.headers["content-disposition"]
+    assert client.get(f"/api/projects/{p['id']}/export.zip").status_code == 200
     assert "Missing character" not in _log(client, p["id"], job)
 
 

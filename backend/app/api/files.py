@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import uuid
-from urllib.parse import quote
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import Response
@@ -9,7 +8,7 @@ from fastapi.responses import Response
 from app.config import get_settings
 from app.deps import DB, ProjectEditor, ProjectViewer
 from app.models import FileKind, ProjectFile
-from app.paths import PathError, normalize_rel_path
+from app.paths import PathError, content_disposition, normalize_rel_path
 from app.redis import publish_project_event
 from app.schemas import FileContentIn, FileContentOut, FileCreate, FileOut, FileUpdate, StatusOut
 from app.services import files as fs
@@ -143,6 +142,6 @@ async def download(file_id: uuid.UUID, access: ProjectViewer, db: DB, inline: bo
     safe_inline = inline and mime in {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"}
     disp = "inline" if safe_inline else "attachment"
     return Response(data, media_type=mime if safe_inline or f.is_text is False else "text/plain; charset=utf-8",
-                    headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f.name)}",
+                    headers={"Content-Disposition": content_disposition(disp, f.name),
                              "X-Content-Type-Options": "nosniff",
                              "Content-Security-Policy": "default-src 'none'; sandbox"})

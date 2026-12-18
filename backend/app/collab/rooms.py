@@ -280,7 +280,9 @@ class Room:
 
     async def flush_text(self, final: bool = False) -> None:
         s = get_settings()
-        if not self.dirty_since_flush and not final:
+        snapshot_due = bool(self.authors_since_version) and (
+            time.monotonic() - self.last_version_at >= s.version_snapshot_interval_seconds)
+        if not self.dirty_since_flush and not snapshot_due and not final:
             return
         await self._persist_pending()
         text = ydoc.doc_text(self.doc)
@@ -288,8 +290,7 @@ class Room:
         async with get_sessionmaker()() as db:
             await db.execute(sql_update(ProjectFile).where(ProjectFile.id == self.file_id).values(
                 content=text, size=len(text.encode()), updated_at=datetime.now(UTC)))
-            due = time.monotonic() - self.last_version_at >= s.version_snapshot_interval_seconds
-            if self.authors_since_version and (due or final):
+            if self.authors_since_version and (snapshot_due or final):
                 await self._snapshot(db, text, kind="auto")
             await db.commit()
             if self.updates_since_compact >= s.collab_compact_after_updates or (final and self.updates_since_compact):

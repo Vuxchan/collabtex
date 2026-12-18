@@ -71,3 +71,17 @@ def looks_like_text(data: bytes) -> bool:
         return True
     except UnicodeDecodeError:
         return False
+
+
+def content_disposition(disposition: str, filename: str) -> str:
+    """Build a header-safe Content-Disposition value (RFC 6266 / RFC 5987).
+
+    HTTP headers are latin-1 only, so non-ASCII names (e.g. Vietnamese project
+    titles) are sent via ``filename*`` with an ASCII fallback for old clients.
+    """
+    import unicodedata
+    from urllib.parse import quote
+
+    ascii_name = unicodedata.normalize("NFKD", filename).encode("ascii", "ignore").decode()
+    ascii_name = "".join(c if c.isalnum() or c in "-_. " else "_" for c in ascii_name).strip() or "download"
+    return f"{disposition}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename, safe='')}"
