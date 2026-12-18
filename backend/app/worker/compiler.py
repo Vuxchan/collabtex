@@ -37,12 +37,38 @@ def safe_join(root: Path, rel: str) -> Path:
     return p
 
 
-async def write_sources(db: AsyncSession, project_id: uuid.UUID, root: Path) -> int:
+# Auxiliary files a previous (often local, e.g. MiKTeX) build left behind. They
+# are always regenerated, and stale copies from another TeX distribution or
+# biblatex version break latexmk/biber, so they are never fed to a compile.
+STALE_BUILD_EXTS = (
+    ".aux", ".fdb_latexmk", ".fls", ".log", ".blg", ".bcf", ".run.xml", ".out", ".toc",
+    ".lof", ".lot", ".lol", ".loa", ".nav", ".snm", ".vrb", ".synctex.gz", ".synctex", ".xdv",
+)
+
+
+def is_stale_build_file(path: str, main_stem: str | None, has_bib: bool) -> bool:
+    name = path.lower()
+    if name.endswith(STALE_BUILD_EXTS):
+        return True
+    # A .bbl is regenerated when the project has its bibliography sources; keep
+    # it otherwise (e.g. arXiv-style projects that ship only the .bbl).
+    if has_bib and name.endswith(".bbl"):
+        return True
+    # A PDF named like the main document is the old output, not an input.
+    return main_stem is not None and name == f"{main_stem}.pdf".lower()
+
+
+async def write_sources(db: AsyncSession, project_id: uuid.UUID, root: Path,
+                        main_file: str | None = None) -> int:
     """Materialize the project's current files (including live CRDT edits) into ``root``."""
     files = await fs.list_files(db, project_id)
     paths = fs.build_paths(files)
+    has_bib = any(p.lower().endswith(".bib") for p in paths.values())
+    main_stem = os.path.splitext(main_file)[0] if main_file else None
     total = 0
     for f in files:
+        if f.kind != FileKind.folder and is_stale_build_file(paths[f.id], main_stem, has_bib):
+            continue
         target = safe_join(root, paths[f.id])
         if f.kind == FileKind.folder:
             target.mkdir(parents=True, exist_ok=True)
@@ -134,7 +160,7 @@ class CompileRunner:
             shutil.rmtree(workdir)
         workdir.mkdir(parents=True)
         async with self.sm() as db:
-            total = await write_sources(db, project_id, workdir)
+            total = await write_sources(db, project_id, workdir, main_file)
             await db.rollback()
         if total > self.s.max_project_size:
             await self._finish(job_id, project_id, JobStatus.error, t0, error_message="Project exceeds maximum size")

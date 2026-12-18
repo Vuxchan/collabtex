@@ -252,3 +252,45 @@ def test_worker_crash_recovery(client, stack_env, worker):
             if p and p.poll() is None:
                 p.terminate()
                 p.wait(timeout=30)
+
+
+def test_stale_build_files_from_another_install_are_ignored(client):
+    """Users often upload their whole local folder, including MiKTeX/TeX Live build
+    leftovers. The compile must still succeed and must not reuse the old output."""
+    pid = client.create_project("blank")["id"]
+    client.delete(f"/api/projects/{pid}/files/{client.files(pid)['main.tex']['id']}")
+    main = (r"\documentclass{article}\usepackage[backend=biber]{biblatex}\addbibresource{refs.bib}"
+            r"\begin{document}\tableofcontents\section{Fresh}Cite \cite{k}.\printbibliography\end{document}")
+    files = [
+        ("files", ("report/Report.tex", main.encode())),
+        ("files", ("report/refs.bib", b"@book{k, author={A. Author}, title={T}, year={2020}}")),
+        # Corrupt / foreign leftovers that break a compile if they are used:
+        ("files", ("report/Report.aux", rb"\relax \thisMacroDoesNotExist \@writefile{toc}{\contentsline")),
+        ("files", ("report/Report.toc", rb"\contentsline {section}{\numberline {1}Stale}{1}{")),
+        ("files", ("report/Report.bbl", rb"\begin{refcontext}[sorting=nty]{}\stalegarbage")),
+        ("files", ("report/Report.bcf", b"<?xml version='1.0'?><bcf:controlfile version='0.1'>")),
+        ("files", ("report/Report.fdb_latexmk", b"# Fdb version 3\n[\"pdflatex\"] 0 \"x\" \"y\" \"pdflatex\" 0\n")),
+        ("files", ("report/Report.pdf", b"%PDF-1.5 stale output from another machine")),
+    ]
+    assert client.post(f"/api/projects/{pid}/files/upload", files=files).status_code == 201
+    fid = client.files(pid)["report/Report.tex"]["id"]
+    job = client.compile_and_wait(pid, main_file_id=fid)
+    assert job["status"] == "success", job
+    pdf = _pdf(client, pid, job)
+    assert b"stale output" not in pdf
+    log = _log(client, pid, job)
+    assert "thisMacroDoesNotExist" not in log
+
+
+def test_stale_build_file_filter():
+    from app.worker.compiler import is_stale_build_file as stale
+
+    for p in ("r/Report.aux", "Report.fdb_latexmk", "x.fls", "x.log", "x.bcf", "x.run.xml",
+              "x.toc", "x.lof", "x.synctex.gz", "X.AUX"):
+        assert stale(p, "r/Report", has_bib=False), p
+    assert stale("r/Report.pdf", "r/Report", has_bib=False)          # old main output
+    assert not stale("figures/plot.pdf", "r/Report", has_bib=False)  # PDF figures are inputs
+    assert stale("r/Report.bbl", "r/Report", has_bib=True)           # regenerated from .bib
+    assert not stale("r/Report.bbl", "r/Report", has_bib=False)      # arXiv-style: .bbl is the source
+    for p in ("main.tex", "refs.bib", "style.sty", "my.cls", "plain.bst", "img.png"):
+        assert not stale(p, "main", has_bib=True), p
