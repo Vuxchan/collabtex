@@ -23,7 +23,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
-from pycrdt import Doc, merge_updates
+from pycrdt import Doc, Text, merge_updates
 from sqlalchemy import select, update as sql_update
 from starlette.websockets import WebSocket
 
@@ -92,9 +92,18 @@ class Room:
             if f is None or not f.is_text:
                 raise LookupError("file not found")
             doc, ids = await ydoc.load_doc(db, f)
+            # Documents stored before line endings were normalised may still hold CRLF,
+            # which shifts every browser edit; convert them once, through the CRDT.
+            fix = ydoc.strip_carriage_returns(doc)
+            if fix:
+                fixed = ydoc.doc_text(doc)
+                await ydoc.append_update(db, f.id, fix, None)
+                f.content, f.size = fixed, len(fixed.encode("utf-8"))
             await db.commit()
+        if fix:
+            await get_redis().publish(ydoc.doc_channel(self.file_id), REST_ORIGIN + fix)
         self.doc = doc
-        self.updates_since_compact = len(ids)
+        self.updates_since_compact = len(ids) + (1 if fix else 0)
         for msg in early:
             self._apply_remote(msg)
         early.clear()
@@ -167,10 +176,14 @@ class Room:
                     return  # viewers are read-only: silently ignore edits
                 if upd == b"\x00\x00":
                     return
-                before = self.doc.get_state()
+                text = self.doc.get(ydoc.TEXT_KEY, type=Text)
+                before, before_len = self.doc.get_state(), len(text)
                 self.doc.apply_update(upd)
-                if self.doc.get_state() == before:
-                    return  # nothing new (duplicate)
+                # A duplicate leaves both the state vector and the text unchanged. The state
+                # vector alone is not enough: a pure deletion (select + Backspace, cut) adds no
+                # new items, so it does not advance it, yet it must be stored and relayed.
+                if self.doc.get_state() == before and len(text) == before_len:
+                    return
                 self.pending.append((upd, conn.user_id))
                 self.pending_event.set()
                 self.dirty_since_flush = True

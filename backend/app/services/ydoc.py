@@ -27,7 +27,18 @@ def doc_channel(file_id: uuid.UUID | str) -> str:
     return f"ctx:doc:{file_id}"
 
 
+def normalize_newlines(s: str) -> str:
+    """Store text with LF line endings only.
+
+    Browser editors (CodeMirror) count a CRLF line break as one character while the
+    CRDT counts two, so edits to a CRLF document would land at shifted positions
+    (one character per preceding line). Windows-made files are converted on the way in.
+    """
+    return s.replace("\r\n", "\n").replace("\r", "\n") if "\r" in s else s
+
+
 def new_doc_state(content: str) -> bytes:
+    content = normalize_newlines(content)
     doc = Doc()
     text = doc.get(TEXT_KEY, type=Text)
     if content:
@@ -63,6 +74,25 @@ def replace_text(doc: Doc, new: str) -> bytes | None:
             del text[_byte_index(old, start) : _byte_index(old, end_old)]
         if end_new > start:
             text.insert(_byte_index(old, start), new[start:end_new])
+    return doc.get_update(before)
+
+
+def strip_carriage_returns(doc: Doc) -> bytes | None:
+    """Delete only the CR characters of a document (lone CR becomes LF). Returns the update."""
+    text = doc.get(TEXT_KEY, type=Text)
+    old = str(text)
+    if "\r" not in old:
+        return None
+    before = doc.get_state()
+    with doc.transaction():
+        # back to front so earlier byte offsets stay valid
+        for i in range(len(old) - 1, -1, -1):
+            if old[i] != "\r":
+                continue
+            b = _byte_index(old, i)
+            del text[b : b + 1]
+            if i + 1 >= len(old) or old[i + 1] != "\n":
+                text.insert(b, "\n")
     return doc.get_update(before)
 
 
@@ -133,6 +163,7 @@ async def set_text(db: AsyncSession, f: ProjectFile, new: str, user_id: uuid.UUI
 
     Caller must commit and then publish the returned update on doc_channel.
     """
+    new = normalize_newlines(new)
     doc, _ = await load_doc(db, f)
     update = replace_text(doc, new)
     if update is None:

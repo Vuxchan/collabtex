@@ -340,3 +340,65 @@ def test_events_socket_presence(make_client, server):
 
 
 _ = Client
+
+
+async def test_crlf_files_are_normalised_and_edits_land_in_place(make_client, server):
+    """Windows (CRLF) files: browser editors count a line break as one character, so the
+    stored text must use LF or every edit shifts by one position per preceding line."""
+    import psycopg2
+
+    from app.services import ydoc
+    from tests.conftest import TEST_DB
+
+    owner, editor, pid, fid = _setup(make_client)
+    # 1. Upload / import: CRLF and lone CR are stored as LF
+    r = owner.post(f"/api/projects/{pid}/files/upload",
+                   files={"files": ("win.tex", "Dòng một\r\nDòng hai\rDòng ba\r\n".encode())})
+    assert r.status_code < 300, r.text
+    win = owner.files(pid)["win.tex"]["id"]
+    assert owner.get(f"/api/projects/{pid}/files/{win}/content").json()["content"] == "Dòng một\nDòng hai\nDòng ba\n"
+
+    # 2. A document stored with CRLF before this fix is converted when it is opened
+    legacy = "".join(f"line {i} tiếng Việt\r\n" for i in range(50))
+    with psycopg2.connect(TEST_DB) as conn, conn.cursor() as cur:
+        cur.execute("DELETE FROM document_updates WHERE file_id = %s", (fid,))
+        doc = Doc()
+        doc.get("content", type=Text).insert(0, legacy)  # bypass normalisation on purpose
+        cur.execute("UPDATE project_files SET yjs_state = %s, content = %s WHERE id = %s",
+                    (doc.get_update(), legacy, fid))
+    a = await YClient(server, fid, owner.token).connect()
+    await asyncio.wait_for(a.synced.wait(), 10)
+    assert "\r" not in a.value and a.value.count("\n") == 50
+    # an edit at the start of line 40 (as a browser would compute it) lands exactly there
+    pos = a.value.index("line 40 ")
+    await a.insert(pos, "INSERTED ")
+    await a.close()
+    expected = legacy.replace("\r\n", "\n").replace("line 40 ", "INSERTED line 40 ")
+    assert await wait_for(lambda: owner.get(f"/api/projects/{pid}/files/{fid}/content").json()["content"] == expected, 10)
+    assert ydoc.normalize_newlines("a\r\nb\rc") == "a\nb\nc"
+
+
+async def test_pure_deletions_are_saved_and_relayed(make_client, server):
+    """Deleting text adds no new CRDT items, so it does not move the state vector;
+    it must still be persisted, sent to other editors, and used by the next compile."""
+    owner, editor, pid, fid = _setup(make_client)
+    a = await YClient(server, fid, owner.token, "a").connect()
+    b = await YClient(server, fid, editor.token, "b").connect()
+    await asyncio.wait_for(asyncio.gather(a.synced.wait(), b.synced.wait()), 10)
+    await a.insert(0, "% DELETE-ME marker line\n")
+    assert await wait_for(lambda: "DELETE-ME" in b.value)
+    # now a selection + Backspace: one update containing only a deletion
+    start = len(a.value[: a.value.index("% DELETE-ME")].encode())
+    n = len("% DELETE-ME marker line\n".encode())
+    await a.edit(lambda t: t.__delitem__(slice(start, start + n)))
+    assert "DELETE-ME" not in a.value
+    assert await wait_for(lambda: "DELETE-ME" not in b.value), "deletion not relayed to the other editor"
+    await a.close()
+    await b.close()
+    content = lambda: owner.get(f"/api/projects/{pid}/files/{fid}/content").json()["content"]  # noqa: E731
+    assert await wait_for(lambda: "DELETE-ME" not in content(), 10), "deletion not persisted"
+    # a fresh client (after the room may have unloaded) does not get it back either
+    c = await YClient(server, fid, owner.token).connect()
+    await asyncio.wait_for(c.synced.wait(), 10)
+    assert "DELETE-ME" not in c.value
+    await c.close()

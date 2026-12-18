@@ -131,6 +131,7 @@ async def create_folder(db: AsyncSession, project: Project, parent_id: uuid.UUID
 async def create_text_file(db: AsyncSession, project: Project, parent_id: uuid.UUID | None, name: str,
                            content: str, user_id: uuid.UUID | None, check: bool = True) -> ProjectFile:
     name = _validated(name)
+    content = ydoc.normalize_newlines(content)
     data_len = len(content.encode("utf-8"))
     await _check_parent(db, project.id, parent_id)
     await _check_unique(db, project.id, parent_id, name)
