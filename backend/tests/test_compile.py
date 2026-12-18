@@ -138,8 +138,13 @@ def test_security_probe_blocked(client):
     job = client.compile_and_wait(pid)
     assert job["status"] == "failed"
     log = _log(client, pid, job)
-    assert "PROBE: SECRET-NOT-READABLE" in log
-    assert "SECRET-WAS-READ" not in log
+    # The probe really inspected its environment...
+    assert "PROBE-ENV:" in log
+    # ...and found no application configuration or secrets in it (the worker
+    # runs with COLLABTEX_SECRET_KEY=test-secret-key-..., a DB URL, Redis URL).
+    for leaked in ("COLLABTEX_", "test-secret-key", "postgresql", "redis://", "S3_SECRET"):
+        assert leaked not in log, f"{leaked!r} leaked into the compile sandbox"
+    # Shell escape disabled; writing outside the project is refused.
     assert "runsystem(touch pwned-by-shell-escape)...disabled" in log
     assert any("can't write on file" in d["message"] for d in job["diagnostics"])
 

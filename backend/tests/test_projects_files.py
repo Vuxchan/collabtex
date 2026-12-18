@@ -149,6 +149,17 @@ def test_malicious_zip_rejected(client):
     r = client.post("/api/projects/import-zip", data={"workspace_id": wid},
                     files={"file": ("n.zip", b"not a zip", "application/zip")})
     assert r.status_code == 400
+    # Symlink entries (e.g. main.tex -> /etc/passwd) are rejected outright.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("main.tex", "\\documentclass{article}")
+        link = zipfile.ZipInfo("secret.tex")
+        link.create_system = 3  # Unix
+        link.external_attr = (0o120777 << 16)  # S_IFLNK
+        zf.writestr(link, "/etc/passwd")
+    r = client.post("/api/projects/import-zip", data={"workspace_id": wid},
+                    files={"file": ("s.zip", buf.getvalue(), "application/zip")})
+    assert r.status_code == 400 and "Symbolic link" in r.json()["detail"]
 
 
 def test_workspace_isolation_of_files(make_client):

@@ -203,7 +203,11 @@ class Sandbox:
             "docker", "run", "--rm", "--name", f"ctx-compile-{job_id}",
             "--network", "none",
             "--read-only",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
+            "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m",
+            # biber (PAR-packed) must unpack and exec its own interpreter. TeX
+            # cannot write here (openout_any=p forbids absolute paths).
+            "--tmpfs", "/var/tmp/par:rw,exec,nosuid,nodev,size=128m,mode=1777",
+            "-e", "PAR_GLOBAL_TEMP=/var/tmp/par",
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
             "--pids-limit", str(s.compile_pids_limit),
@@ -219,6 +223,8 @@ class Sandbox:
             "-e", "HOME=/tmp",
             "-e", "TEXMFOUTPUT=/work",
         ]
+        if s.compile_docker_runtime:
+            args += ["--runtime", s.compile_docker_runtime]
         for k, v in TEX_ENV.items():
             if v:
                 args += ["-e", f"{k}={v}"]

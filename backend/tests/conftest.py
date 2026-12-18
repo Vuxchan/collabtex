@@ -64,7 +64,10 @@ def stack_env(tmp_path_factory):
         "COLLABTEX_STORAGE_BACKEND": "local",
         "COLLABTEX_STORAGE_LOCAL_PATH": str(tmp / "storage"),
         "COLLABTEX_COMPILE_WORK_DIR": str(tmp / "compile"),
-        "COLLABTEX_COMPILE_SANDBOX": "local",
+        # TEST_COMPILE_SANDBOX=docker runs every compile in the real TeX Live
+        # container sandbox (needs Docker and the collabtex-texlive image).
+        "COLLABTEX_COMPILE_SANDBOX": os.environ.get("TEST_COMPILE_SANDBOX", "local"),
+        "COLLABTEX_COMPILE_DOCKER_IMAGE": os.environ.get("TEST_COMPILE_DOCKER_IMAGE", "collabtex-texlive:latest"),
         "COLLABTEX_COMPILE_TIMEOUT_SECONDS": "45",
         "COLLABTEX_WORKER_CONCURRENCY": "4",
         "COLLABTEX_LOG_JSON": "true",

@@ -8,3 +8,4 @@ dist/
 .pytest_cache/
 data/
 frontend/test-results/
+*.tsbuildinfo

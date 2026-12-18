@@ -64,6 +64,8 @@ class Settings(BaseSettings):
     worker_concurrency: int = 4
     compile_sandbox: Literal["docker", "local"] = "local"
     compile_docker_image: str = "collabtex-texlive:latest"
+    # Optional OCI runtime for compile containers, e.g. "runsc" (gVisor) for a stronger boundary.
+    compile_docker_runtime: str | None = None
     # Directory where job workspaces are created (inside the worker)
     compile_work_dir: str = "./data/compile"
     # Same directory as seen by the Docker host (for sibling containers)
@@ -104,6 +106,11 @@ class Settings(BaseSettings):
         if self.env == "production":
             if "change-me" in self.secret_key:
                 raise ValueError("Refusing to start in production with a placeholder secret key")
+            if self.compile_sandbox == "local" and self.compile_uid is None:
+                # TeX running as the worker's own uid could read the worker's
+                # /proc/<pid>/environ (secrets). Require a dedicated uid.
+                raise ValueError("compile_sandbox=local in production requires COLLABTEX_COMPILE_UID "
+                                 "(a dedicated unprivileged user); prefer compile_sandbox=docker")
         if not self.allowed_origins:
             self.allowed_origins = [self.public_url.rstrip("/")]
         return self

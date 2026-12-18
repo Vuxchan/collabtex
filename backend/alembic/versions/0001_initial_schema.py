@@ -282,3 +282,6 @@ def downgrade() -> None:
     op.drop_table('auth_sessions')
     op.drop_table('users')
     # ### end Alembic commands ###
+    # Enum types are created implicitly with the tables but not dropped with them.
+    for enum_name in ("job_status", "file_kind", "bib_tool", "compiler", "role"):
+        op.execute(f"DROP TYPE IF EXISTS {enum_name}")

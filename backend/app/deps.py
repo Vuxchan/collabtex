@@ -44,10 +44,12 @@ async def user_from_token(db: AsyncSession, token: str | None) -> User | None:
 
 
 async def get_current_user(request: Request, db: DB) -> User:
-    user = await user_from_token(db, extract_token(request.headers, request.cookies))
+    token = extract_token(request.headers, request.cookies)
+    user = await user_from_token(db, token)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     request.state.user_id = user.id
+    request.state.session_id = uuid.UUID((decode_access_token(token) or {})["sid"])
     return user
 
 

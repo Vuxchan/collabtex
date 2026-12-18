@@ -1,12 +1,28 @@
 \documentclass{article}
+% Security probe: every attempt below must fail to leak anything useful.
+% The test suite compiles this and inspects the log.
 \begin{document}
-% 1. Shell escape must be disabled
+% 1. Shell escape must be disabled (\write18 is just written to the log).
 \immediate\write18{touch pwned-by-shell-escape}
-% 2. Reading files outside the project must be refused (openin_any=p)
-\newread\secret
-\immediate\openin\secret=/etc/hostname
-\ifeof\secret \typeout{PROBE: SECRET-NOT-READABLE}\else \typeout{PROBE: SECRET-WAS-READ}\fi
-% 3. Writing outside the project must be refused (openout_any=p) -> fatal error
+% 2. The compile process environment must not contain application secrets.
+%    (/proc/self/environ is readable by the process itself; what matters is
+%    that the sandbox scrubbed it.)
+\newread\envfile
+\immediate\openin\envfile=/proc/self/environ
+\ifeof\envfile
+  \typeout{PROBE-ENV: <unreadable>}
+\else
+  {\endlinechar=-1 \immediate\readline\envfile to \envline
+   \typeout{PROBE-ENV: \envline}}
+  \immediate\closein\envfile
+\fi
+% 3. Report whether a system file is readable. Since TeX Live 2026 openin_any
+%    is a no-op, so read isolation comes from the container filesystem, which
+%    holds only TeX Live (no application code, data or credentials).
+\newread\sys
+\immediate\openin\sys=/etc/hostname
+\ifeof\sys \typeout{PROBE: SYSTEM-FILE-NOT-READABLE}\else \typeout{PROBE: SYSTEM-FILE-READABLE}\fi
+% 4. Writing outside the project must be refused (openout_any=p) -> fatal error.
 \newwrite\out
 \immediate\openout\out=../escaped-file.txt
 \immediate\write\out{should not be written outside the project}

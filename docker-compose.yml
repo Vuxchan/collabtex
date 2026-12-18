@@ -1,0 +1,188 @@
+# CollabTeX production-style stack.
+#
+#   cp .env.example .env   # fill in the secrets
+#   docker compose build
+#   docker compose up -d
+#   open http://localhost:8080
+#
+# Network layout:
+#   edge     : web (nginx) <-> api. api also needs outbound HTTPS for GitHub sync.
+#   internal : postgres, redis, s3, worker, docker-proxy (no internet access).
+# Compile containers are started with --network none and never see any socket.
+name: collabtex
+
+x-app-env: &app-env
+  COLLABTEX_ENV: production
+  COLLABTEX_DATABASE_URL: postgresql+asyncpg://collabtex:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/collabtex
+  COLLABTEX_REDIS_URL: redis://redis:6379/0
+  COLLABTEX_SECRET_KEY: ${COLLABTEX_SECRET_KEY:?set COLLABTEX_SECRET_KEY in .env}
+  COLLABTEX_PUBLIC_URL: ${COLLABTEX_PUBLIC_URL:-http://localhost:8080}
+  COLLABTEX_COOKIE_SECURE: ${COLLABTEX_COOKIE_SECURE:-false}
+  COLLABTEX_ALLOW_REGISTRATION: ${COLLABTEX_ALLOW_REGISTRATION:-true}
+  COLLABTEX_LOG_JSON: "true"
+  COLLABTEX_STORAGE_BACKEND: s3
+  COLLABTEX_S3_ENDPOINT_URL: ${COLLABTEX_S3_ENDPOINT_URL:-http://s3:8333}
+  COLLABTEX_S3_BUCKET: ${COLLABTEX_S3_BUCKET:-collabtex}
+  COLLABTEX_S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+  COLLABTEX_S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+  COLLABTEX_MAX_FILE_SIZE_MB: ${COLLABTEX_MAX_FILE_SIZE_MB:-50}
+  COLLABTEX_MAX_PROJECT_SIZE_MB: ${COLLABTEX_MAX_PROJECT_SIZE_MB:-500}
+  COLLABTEX_COMPILE_TIMEOUT_SECONDS: ${COLLABTEX_COMPILE_TIMEOUT_SECONDS:-240}
+  COLLABTEX_COMPILE_SANDBOX: docker
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: collabtex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: collabtex
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U collabtex -d collabtex"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # AOF so queued compile jobs survive a Redis restart (the DB is still the source of truth).
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes: [redisdata:/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Bundled S3-compatible object store (SeaweedFS). Any S3 provider works:
+  # point COLLABTEX_S3_ENDPOINT_URL / keys at it and drop this service.
+  s3:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY in .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cat > /tmp/s3.json <<JSON
+        {"identities":[{"name":"collabtex","credentials":[{"accessKey":"$$S3_ACCESS_KEY","secretKey":"$$S3_SECRET_KEY"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+        JSON
+        exec weed server -dir=/data -ip=s3 -ip.bind=0.0.0.0 -s3 -s3.port=8333 -s3.config=/tmp/s3.json -master.volumeSizeLimitMB=1024 -volume.max=0
+    volumes: [s3data:/data]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9333/cluster/status >/dev/null && nc -z 127.0.0.1 8333"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # Builds the TeX Live compile image so `docker compose build` produces it.
+  # It is never started as a long-running service.
+  texlive:
+    image: ${COLLABTEX_COMPILE_DOCKER_IMAGE:-collabtex-texlive:latest}
+    build: ./deploy/texlive
+    profiles: [build]
+
+  migrate:
+    build: { context: ./backend, target: api }
+    image: collabtex-api:latest
+    command: ["alembic", "upgrade", "head"]
+    environment: *app-env
+    networks: [internal]
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: "no"
+
+  api:
+    image: collabtex-api:latest
+    build: { context: ./backend, target: api }
+    restart: unless-stopped
+    environment: *app-env
+    networks: [internal, edge]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      s3: { condition: service_healthy }
+
+  # Restricted Docker API for the worker: only what `docker run/kill/rm` needs.
+  # The raw socket is mounted here (read-only) and nowhere else.
+  docker-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      IMAGES: 0
+      POST: 1
+      DELETE: 1
+      VERSION: 1
+      PING: 1
+      INFO: 0
+      NETWORKS: 0
+      VOLUMES: 0
+      EXEC: 0
+      BUILD: 0
+      SWARM: 0
+      SERVICES: 0
+      SECRETS: 0
+      SYSTEM: 0
+      # Listen on IPv4 only (the internal network is IPv4; some hosts lack IPv6).
+      DISABLE_IPV6: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [internal]
+
+  worker:
+    image: collabtex-worker:latest
+    build: { context: ./backend, target: worker }
+    restart: unless-stopped
+    # Graceful shutdown: ARQ finishes/requeues in-flight jobs; the reaper
+    # recovers anything left behind by a crash.
+    stop_grace_period: 5m
+    environment:
+      <<: *app-env
+      DOCKER_HOST: tcp://docker-proxy:2375
+      COLLABTEX_COMPILE_DOCKER_IMAGE: ${COLLABTEX_COMPILE_DOCKER_IMAGE:-collabtex-texlive:latest}
+      COLLABTEX_COMPILE_DOCKER_RUNTIME: ${COLLABTEX_COMPILE_DOCKER_RUNTIME:-}
+      # Sibling containers mount *host* paths, so the work dir must be the same
+      # path inside the worker and on the host.
+      COLLABTEX_COMPILE_WORK_DIR: ${COLLABTEX_COMPILE_HOST_DIR:-/var/lib/collabtex/compile}
+      COLLABTEX_COMPILE_HOST_WORK_DIR: ${COLLABTEX_COMPILE_HOST_DIR:-/var/lib/collabtex/compile}
+      COLLABTEX_COMPILE_UID: "1000"
+      COLLABTEX_COMPILE_GID: "1000"
+      COLLABTEX_WORKER_CONCURRENCY: ${COLLABTEX_WORKER_CONCURRENCY:-4}
+      COLLABTEX_COMPILE_MEMORY_MB: ${COLLABTEX_COMPILE_MEMORY_MB:-2048}
+      COLLABTEX_COMPILE_CPUS: ${COLLABTEX_COMPILE_CPUS:-2}
+      COLLABTEX_COMPILE_DISK_MB: ${COLLABTEX_COMPILE_DISK_MB:-2048}
+    volumes:
+      - ${COLLABTEX_COMPILE_HOST_DIR:-/var/lib/collabtex/compile}:${COLLABTEX_COMPILE_HOST_DIR:-/var/lib/collabtex/compile}
+    networks: [internal]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      s3: { condition: service_healthy }
+      docker-proxy: { condition: service_started }
+
+  web:
+    image: collabtex-web:latest
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["${COLLABTEX_HTTP_PORT:-8080}:80"]
+    networks: [edge]
+    depends_on:
+      api: { condition: service_healthy }
+
+networks:
+  edge: {}
+  internal:
+    internal: true
+
+volumes:
+  pgdata: {}
+  redisdata: {}
+  s3data: {}

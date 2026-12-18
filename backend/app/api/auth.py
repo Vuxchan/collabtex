@@ -4,7 +4,7 @@ import random
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.deps import DB, CurrentUser
@@ -141,9 +141,16 @@ async def update_me(body: UserUpdate, user: CurrentUser, db: DB):
 
 
 @users_router.post("/me/password", response_model=StatusOut)
-async def change_password(body: PasswordChange, user: CurrentUser, db: DB):
+async def change_password(body: PasswordChange, request: Request, user: CurrentUser, db: DB):
     if not verify_password(body.current_password, user.password_hash):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect")
     user.password_hash = hash_password(body.new_password)
+    # Sign out every other session (e.g. a stolen one); keep the caller's.
+    await db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None),
+               AuthSession.id != request.state.session_id)
+        .values(revoked_at=datetime.now(UTC))
+    )
     await db.commit()
     return StatusOut()
