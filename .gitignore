@@ -9,3 +9,6 @@ dist/
 data/
 frontend/test-results/
 *.tsbuildinfo
+
+# Redis snapshots from local dev servers
+dump.rdb
