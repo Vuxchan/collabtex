@@ -12,7 +12,7 @@ credentials, no Docker client), started by the worker with:
 | Control | Flag |
 |---|---|
 | No network | `--network none` |
-| Read-only root FS | `--read-only`; writable: the job dir (`/work`), `/tmp` tmpfs (noexec, nosuid, nodev, 256 MB), `/var/tmp/par` tmpfs (128 MB, needed by biber's self-extracting binary) |
+| Read-only root FS | `--read-only`; writable: the job dir (`/work`), `/tmp` tmpfs (noexec, nosuid, nodev, 256 MB), `/var/tmp/par` tmpfs (512 MB, needed by biber's self-extracting binary: ~118 MB unpacked on x86_64, more on ARM64) |
 | Non-root | `--user 1000:1000` |
 | No privileges | `--cap-drop ALL`, `--security-opt no-new-privileges` |
 | Memory | `--memory` = `--memory-swap` = `COLLABTEX_COMPILE_MEMORY_MB` |

@@ -216,3 +216,26 @@ def test_blg_parsers():
     bib = "This is BibTeX\nI couldn't open database file refs.bib\nWarning--empty year in doe"
     d = parse_blg(bib, "bibtex")
     assert [x.severity for x in d] == ["error", "warning"]
+
+
+def test_latexmk_output_surfaces_tool_failures():
+    """Real output from an ARM64 host where biber could not unpack itself: the TeX
+    log has no errors, so without this the job showed "0 errors"."""
+    from app.services.texlog import parse_latexmk_output
+
+    out = (
+        "Latexmk: Run number 1 of rule 'biber Report_DACN'\n"
+        "IO error: write error during copy : No space left on device\n at -e line 614.\n"
+        "Warning: unable to close filehandle $fh properly: No space left on device at PAR.pm line 626.\n"
+        "Can't extract script/main.pl:  at /loader/PAR.pm line 626.\n"
+        "Latexmk: Error return from 'biber Report_DACN'\n"
+        "Latexmk: Could not open biber log file 'Report_DACN.blg'\n"
+        "Latexmk: Run number 2 of rule 'pdflatex'\n"
+        "Latexmk: Error return from 'biber Report_DACN'\n"
+    )
+    diags = parse_latexmk_output(out)
+    assert len(diags) == 1  # deduplicated per rule
+    d = diags[0]
+    assert d.severity == "error" and d.source == "biber"
+    assert "Can't extract" in d.message or "No space left" in d.message
+    assert parse_latexmk_output("Latexmk: All targets are up-to-date\n") == []

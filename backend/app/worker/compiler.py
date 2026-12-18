@@ -19,7 +19,7 @@ from app.models import CompilationArtifact, CompilationJob, FileKind, JobStatus
 from app.paths import PathError, normalize_rel_path
 from app.redis import publish_project_event
 from app.services import files as fs
-from app.services.texlog import parse_blg, parse_latex_log
+from app.services.texlog import parse_blg, parse_latex_log, parse_latexmk_output
 from app.storage import Storage
 from app.worker.sandbox import Sandbox, latexmk_command
 
@@ -200,6 +200,7 @@ class CompileRunner:
                 actual = "biber" if "biber" in content.lower()[:500] else "bibtex"
                 if actual == tool:
                     diagnostics += [d.to_dict() for d in parse_blg(content, tool)]
+        diagnostics += [d.to_dict() for d in parse_latexmk_output(result.output)]
         # Make paths relative to the project root (latexmk ran in main file's dir)
         if rel_dir:
             for d in diagnostics:

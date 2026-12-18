@@ -216,44 +216,6 @@ def test_timeout_kills_runaway_compile(client, stack_env):
     assert not any(stack_env["tmp"].joinpath("compile").glob("*/main.tex"))  # workspace cleaned up
 
 
-def test_worker_crash_recovery(client, stack_env, worker):
-    """Kill the worker mid-compile; a new worker must pick the job up and finish it."""
-    pid = client.create_project("thesis")["id"]
-    worker.send_signal(signal.SIGKILL)
-    worker.wait()
-    job_id = client.post(f"/api/projects/{pid}/compile", json={}).json()["id"]
-    log = open(stack_env["tmp"] / "worker2.log", "w")
-    w2 = subprocess.Popen([sys.executable, "-m", "arq", "app.worker.main.WorkerSettings"], cwd=BACKEND,
-                          env=stack_env["env"], stdout=log, stderr=subprocess.STDOUT)
-    try:
-        # Wait until it is running, then crash this worker too
-        deadline = time.time() + 60
-        while time.time() < deadline:
-            if client.get(f"/api/projects/{pid}/compiles/{job_id}").json()["status"] == "running":
-                break
-            time.sleep(0.2)
-        os.kill(w2.pid, signal.SIGKILL)
-        w2.wait()
-        w3 = subprocess.Popen([sys.executable, "-m", "arq", "app.worker.main.WorkerSettings"], cwd=BACKEND,
-                              env={**stack_env["env"]}, stdout=log, stderr=subprocess.STDOUT)
-        # Reaper (startup + cron) requeues the stale job once its heartbeat expires
-        deadline = time.time() + 400
-        status = None
-        while time.time() < deadline:
-            job = client.get(f"/api/projects/{pid}/compiles/{job_id}").json()
-            status = job["status"]
-            if status not in ("queued", "running"):
-                break
-            time.sleep(1)
-        assert status == "success", job
-        assert job["error_message"] is None
-    finally:
-        for p in (w2, locals().get("w3")):
-            if p and p.poll() is None:
-                p.terminate()
-                p.wait(timeout=30)
-
-
 def test_stale_build_files_from_another_install_are_ignored(client):
     """Users often upload their whole local folder, including MiKTeX/TeX Live build
     leftovers. The compile must still succeed and must not reuse the old output."""
@@ -294,3 +256,42 @@ def test_stale_build_file_filter():
     assert not stale("r/Report.bbl", "r/Report", has_bib=False)      # arXiv-style: .bbl is the source
     for p in ("main.tex", "refs.bib", "style.sty", "my.cls", "plain.bst", "img.png"):
         assert not stale(p, "main", has_bib=True), p
+
+
+# Keep last: it kills the shared worker process.
+def test_worker_crash_recovery(client, stack_env, worker):
+    """Kill the worker mid-compile; a new worker must pick the job up and finish it."""
+    pid = client.create_project("thesis")["id"]
+    worker.send_signal(signal.SIGKILL)
+    worker.wait()
+    job_id = client.post(f"/api/projects/{pid}/compile", json={}).json()["id"]
+    log = open(stack_env["tmp"] / "worker2.log", "w")
+    w2 = subprocess.Popen([sys.executable, "-m", "arq", "app.worker.main.WorkerSettings"], cwd=BACKEND,
+                          env=stack_env["env"], stdout=log, stderr=subprocess.STDOUT)
+    try:
+        # Wait until it is running, then crash this worker too
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if client.get(f"/api/projects/{pid}/compiles/{job_id}").json()["status"] == "running":
+                break
+            time.sleep(0.2)
+        os.kill(w2.pid, signal.SIGKILL)
+        w2.wait()
+        w3 = subprocess.Popen([sys.executable, "-m", "arq", "app.worker.main.WorkerSettings"], cwd=BACKEND,
+                              env={**stack_env["env"]}, stdout=log, stderr=subprocess.STDOUT)
+        # Reaper (startup + cron) requeues the stale job once its heartbeat expires
+        deadline = time.time() + 400
+        status = None
+        while time.time() < deadline:
+            job = client.get(f"/api/projects/{pid}/compiles/{job_id}").json()
+            status = job["status"]
+            if status not in ("queued", "running"):
+                break
+            time.sleep(1)
+        assert status == "success", job
+        assert job["error_message"] is None
+    finally:
+        for p in (w2, locals().get("w3")):
+            if p and p.poll() is None:
+                p.terminate()
+                p.wait(timeout=30)

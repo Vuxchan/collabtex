@@ -205,8 +205,10 @@ class Sandbox:
             "--read-only",
             "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=256m",
             # biber (PAR-packed) must unpack and exec its own interpreter. TeX
-            # cannot write here (openout_any=p forbids absolute paths).
-            "--tmpfs", "/var/tmp/par:rw,exec,nosuid,nodev,size=128m,mode=1777",
+            # cannot write here (openout_any=p forbids absolute paths). The
+            # unpacked size is ~118 MB on x86_64 and larger on aarch64, so leave
+            # generous headroom; tmpfs only uses memory for what is written.
+            "--tmpfs", "/var/tmp/par:rw,exec,nosuid,nodev,size=512m,mode=1777",
             "-e", "PAR_GLOBAL_TEMP=/var/tmp/par",
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",

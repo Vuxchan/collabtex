@@ -142,3 +142,31 @@ def parse_blg(text: str, tool: str) -> list[Diagnostic]:
             elif s.startswith("Warning--"):
                 diags.append(Diagnostic("warning", s[len("Warning--"):], source="bibtex"))
     return diags
+
+
+_LATEXMK_RULE_ERR = re.compile(r"^Latexmk: Error return from '([^']+)'", re.M)
+
+
+def parse_latexmk_output(text: str) -> list[Diagnostic]:
+    """Surface failures of auxiliary tools (biber, bibtex, makeindex, ...) that
+    latexmk reports only in its own output, not in the TeX log or the .blg.
+
+    Without this a failed bibliography step shows up as "0 errors" with
+    undefined citations, which hides the real cause.
+    """
+    diags: list[Diagnostic] = []
+    seen: set[str] = set()
+    for m in _LATEXMK_RULE_ERR.finditer(text):
+        rule = m.group(1)
+        if rule in seen:
+            continue
+        seen.add(rule)
+        tool = rule.split()[0]
+        # The tool's own last error line just before latexmk's message, if any.
+        before = text[: m.start()].strip().splitlines()[-40:]
+        reason = next((ln.strip() for ln in reversed(before)
+                       if re.search(r"error|cannot|can't|not found|no space|denied|killed", ln, re.I)
+                       and not ln.startswith("Latexmk:")), None)
+        msg = f"{tool} failed" + (f": {reason}" if reason else "")
+        diags.append(Diagnostic("error", msg, source=tool, context=reason))
+    return diags
