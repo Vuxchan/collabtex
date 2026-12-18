@@ -117,6 +117,9 @@ def test_failure_diagnostics_and_previous_pdf_preserved(client):
     assert "Undefined control sequence" in errors[0]["message"]
     warnings = [d for d in bad["diagnostics"] if d["severity"] == "warning"]
     assert any("nope" in w["message"] for w in warnings)
+    # nonstopmode skipped the error and still produced a PDF, which is kept
+    assert any(a["kind"] == "pdf" for a in bad["artifacts"])
+    _pdf(client, pid, bad)
     # the last successful PDF is still retrievable
     latest_ok = client.get(f"/api/projects/{pid}/compiles/latest?successful=true").json()
     assert latest_ok["id"] == ok["id"]

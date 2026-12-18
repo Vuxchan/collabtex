@@ -70,7 +70,12 @@ export default function EditorPage() {
   const byId = useMemo(() => new Map(fileList.map((f) => [f.id, f])), [fileList]);
   const latestJob = jobs.data?.[0];
   const compiling = !!latestJob && ACTIVE.has(latestJob.status);
-  const pdfJob = lastOk.data ?? (jobs.data?.find((j) => j.status === "success") || null);
+  // Like a local nonstopmode run: if the newest finished compile still produced a PDF
+  // (errors were skipped), show it; otherwise fall back to the last successful one.
+  const lastOkJob = lastOk.data ?? (jobs.data?.find((j) => j.status === "success") || null);
+  const newestWithPdf = jobs.data?.find((j) => !ACTIVE.has(j.status) && j.artifacts.some((a) => a.kind === "pdf")) ?? null;
+  const pdfJob = newestWithPdf && (!lastOkJob || newestWithPdf.created_at >= lastOkJob.created_at) ? newestWithPdf : lastOkJob;
+  const pdfHasErrors = !!pdfJob && pdfJob.status !== "success";
   const activeFile = ed.activeFileId ? byId.get(ed.activeFileId) : undefined;
 
   // Open the main document (or a comment's file) on first load
@@ -257,7 +262,7 @@ export default function EditorPage() {
             onInverseSync={(pg, x, y) => void inverseSync(pg, x, y)}
             banner={failedSinceOk ? (
               <button onClick={() => ed.setRightTab("logs")} className="flex w-full items-center gap-2 border-b border-danger/30 bg-danger/10 px-3 py-1.5 text-left text-xs text-danger">
-                <CircleAlert className="size-4" />Last compile {latestJob!.status}{errorCount ? ` with ${errorCount} error${errorCount > 1 ? "s" : ""}` : ""}. {pdfJob ? "Showing the last successful PDF." : ""} View logs →
+                <CircleAlert className="size-4" />Last compile {latestJob!.status}{errorCount ? ` with ${errorCount} error${errorCount > 1 ? "s" : ""}` : ""}. {pdfHasErrors ? "PDF was still produced with errors skipped (may be incomplete)." : pdfJob ? "Showing the last successful PDF." : ""} View logs →
               </button>
             ) : null} />
         )}
